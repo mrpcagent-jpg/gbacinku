@@ -3,7 +3,7 @@ import { View, StyleSheet } from 'react-native';
 import { Input } from './Input';
 
 interface FormFieldProps extends React.ComponentProps<typeof Input> {
-  name: string;
+  name?: string;
   value: string;
   onChangeText: (value: string) => void;
 }

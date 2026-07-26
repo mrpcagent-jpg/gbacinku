@@ -1,8 +1,8 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { initializeAuth, getReactNativePersistence } from 'firebase/auth';
+import ReactNativeAsyncStorage from '@react-native-async-storage/async-storage';
 import { getFirestore, collection } from 'firebase/firestore';
 
-// Your web app's Firebase configuration
 const firebaseConfig = {
   apiKey: 'AIzaSyAIkx9ZjFc3Le1HVScl2McrpLEPltjOyuU',
   authDomain: 'gbacinku-farmers.firebaseapp.com',
@@ -13,10 +13,10 @@ const firebaseConfig = {
 };
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApps()[0];
-const auth = getAuth(app);
+const auth = initializeAuth(app, {
+  persistence: getReactNativePersistence(ReactNativeAsyncStorage),
+});
 const firestore = getFirestore(app);
-
-// Create collection references
 const farmersCollection = collection(firestore, 'farmers');
 
 export { app, auth, firestore, farmersCollection };

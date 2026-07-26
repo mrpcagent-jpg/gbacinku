@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
-import { collection, query, where, getDocs } from 'firebase/firestore';
-import { firestore, auth } from '../firebase/firebase';
+import { api } from '../services/api1.ts';
 import { showToast } from '../utils/toast';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -16,54 +15,28 @@ export const useDashboardStats = () => {
   const [loading, setLoading] = useState(true);
 
   const fetchStats = async () => {
-    if (!auth.currentUser) {
-      showToast.error('Please login again');
-      return;
-    }
-
     try {
       setLoading(true);
-      const userId = auth.currentUser.uid;
 
-      const farmersRef = collection(firestore, 'farmers');
-      const visitsRef = collection(firestore, 'visits');
-
-      // Add user scope to queries
-      const baseFarmerQuery = query(farmersRef, where('agentId', '==', userId));
-      const baseVisitQuery = query(visitsRef, where('agentId', '==', userId));
-
-      const [farmersSnap, pendingSnap, completedSnap] = await Promise.all([
-        getDocs(baseFarmerQuery),
-        getDocs(query(baseVisitQuery, where('status', '==', 'pending'))),
-        getDocs(query(baseVisitQuery, where('status', '==', 'completed'))),
-      ]).catch(error => {
-        if (error.code === 'permission-denied') {
-          showToast.error('Access denied - contact administrator');
-        }
-        throw error;
-      });
+      // Get farmers from backend
+      const farmers = await api.getFarmers();
+      const activeFarmers = farmers.filter((f: any) => f.status === 'Active').length;
 
       // Get unsynced count from AsyncStorage
       const syncQueue = await AsyncStorage.getItem('@sync_queue');
       const unsyncedCount = syncQueue ? JSON.parse(syncQueue).length : 0;
 
-      // Calculate start of current month
-      const now = new Date();
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-
       setStats({
-        totalFarmers: farmersSnap.size,
-        activeFarmers: farmersSnap.docs.filter(doc => doc.data().status === 'Active').length,
-        pendingVisits: pendingSnap.size,
-        completedVisits: completedSnap.size,
-        thisMonthVisits: completedSnap.docs.filter(doc => {
-          const visitDate = doc.data().completedDate ? new Date(doc.data().completedDate) : null;
-          return visitDate && visitDate >= startOfMonth;
-        }).length,
+        totalFarmers: farmers.length || 0,
+        activeFarmers,
+        pendingVisits: 0, // Can be added to backend later
+        completedVisits: 0, // Can be added to backend later
+        thisMonthVisits: 0, // Can be added to backend later
         unsynced: unsyncedCount,
       });
     } catch (error: any) {
       console.error('Stats fetch error:', error);
+      showToast.error('Failed to load dashboard stats');
       setStats({
         totalFarmers: 0,
         activeFarmers: 0,

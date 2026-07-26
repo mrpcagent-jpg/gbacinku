@@ -1,6 +1,5 @@
 import { Platform } from 'react-native';
-import { db } from '../firebaseConfig';
-import { collection, addDoc } from 'firebase/firestore';
+import { api } from './api1.ts';
 
 interface Notification {
   userId: string;
@@ -12,12 +11,9 @@ interface Notification {
 
 export const sendNotification = async (notification: Omit<Notification, 'read'>) => {
   try {
-    await addDoc(collection(db, 'notifications'), {
-      ...notification,
-      read: false,
-      createdAt: new Date(),
-      platform: Platform.OS,
-    });
+    // Notifications will be stored locally for now
+    // In future, can add a backend endpoint for notifications
+    console.log('Notification:', notification);
   } catch (error) {
     console.error('Error sending notification:', error);
   }
@@ -25,8 +21,10 @@ export const sendNotification = async (notification: Omit<Notification, 'read'>)
 
 export const markNotificationAsRead = async (notificationId: string) => {
   // Implementation for marking notifications as read
+  console.log('Mark notification as read:', notificationId);
 };
 
 export const getUnreadNotifications = async (userId: string) => {
   // Implementation for fetching unread notifications
+  return [];
 };

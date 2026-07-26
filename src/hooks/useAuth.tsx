@@ -1,25 +1,35 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
-import type { User as FirebaseUser } from 'firebase/auth';
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
-import { auth as firebaseAuth } from '../firebase/firebase';
+import { api } from '../services/api1.ts';
 
 type User = {
   id: string;
+  uid?: string;
   email?: string | null;
+  role?: string;
+  displayName?: string | null;
+  phone?: string;
 } | null;
+
+type AuthUser = {
+  id: string;
+  uid?: string;
+  email?: string | null;
+  role?: string;
+  displayName?: string | null;
+  phone?: string;
+};
 
 type AuthContextValue = {
   user: User;
   setUser: (u: User) => void;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<AuthUser | null>;
   logout: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue>({
   user: null,
   setUser: () => {},
-  // placeholders to satisfy shape; real impl provided in provider
-  login: async () => {},
+  login: async () => null,
   logout: async () => {},
 });
 
@@ -27,24 +37,37 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User>(null);
 
   useEffect(() => {
-    if (!firebaseAuth) return;
-    const unsubscribe = onAuthStateChanged(firebaseAuth as any, (fbUser: FirebaseUser | null) => {
-      if (fbUser) setUser({ id: fbUser.uid, email: fbUser.email ?? null });
-      else setUser(null);
+    const storedUser = globalThis?.localStorage?.getItem?.('gbacinku_user');
+    if (storedUser) {
+      try {
+        setUser(JSON.parse(storedUser));
+      } catch {
+        globalThis?.localStorage?.removeItem?.('gbacinku_user');
+      }
+    }
+
+    api.checkConnection().catch(() => {
+      // connection status is already logged by the API layer
     });
-    return () => unsubscribe();
   }, []);
 
   const login = async (email: string, password: string) => {
-    if (!firebaseAuth) throw new Error('Firebase auth not initialized');
-    const result = await signInWithEmailAndPassword(firebaseAuth as any, email, password);
-    setUser({ id: result.user.uid, email: result.user.email ?? null });
+    const result = await api.login(email, password);
+    const normalizedRole = (result?.role || result?.user?.role || 'farmer').toString().toLowerCase();
+    const nextUser: AuthUser = {
+      id: result?.id || result?.user?.id || email,
+      email,
+      role: ['admin', 'agent', 'farmer'].includes(normalizedRole) ? normalizedRole : 'farmer',
+      displayName: result?.displayName || result?.user?.displayName || email,
+    };
+    setUser(nextUser);
+    globalThis?.localStorage?.setItem?.('gbacinku_user', JSON.stringify(nextUser));
+    return nextUser;
   };
 
   const logout = async () => {
-    if (!firebaseAuth) throw new Error('Firebase auth not initialized');
-    await signOut(firebaseAuth as any);
     setUser(null);
+    globalThis?.localStorage?.removeItem?.('gbacinku_user');
   };
 
   return (
@@ -55,6 +78,3 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 };
 
 export const useAuth = () => useContext(AuthContext);
-
-// default export
-export default AuthProvider;

@@ -25,4 +25,12 @@ export const showToast = {
       visibilityTime: 3000,
     });
   },
+  info: (message: string, title = 'Info') => {
+    Toast.show({
+      type: 'info',
+      text1: title,
+      text2: message,
+      visibilityTime: 3000,
+    });
+  },
 };

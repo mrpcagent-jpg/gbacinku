@@ -1,67 +1,53 @@
 import NetInfo from '@react-native-community/netinfo';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { FarmerService } from '../services/FarmerService'; // Updated import path
+import { FarmerService } from '../services/FarmerService';
 import { showToast } from './toast';
-
-const SYNC_QUEUE_KEY = '@sync_queue';
+import { offlineStorage } from './offlineStorage';
 
 export const syncManager = {
-  async addToSyncQueue(data: any) {
-    try {
-      const queue = await this.getSyncQueue();
-      queue.push({ data, timestamp: Date.now() });
-      await AsyncStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(queue));
-    } catch (error) {
-      console.error('Error adding to sync queue:', error);
-    }
-  },
-
-  async getSyncQueue(): Promise<any[]> {
-    try {
-      const queue = await AsyncStorage.getItem(SYNC_QUEUE_KEY);
-      return queue ? JSON.parse(queue) : [];
-    } catch (error) {
-      console.error('Error getting sync queue:', error);
-      return [];
-    }
-  },
-
   async processSyncQueue() {
     try {
       const isConnected = (await NetInfo.fetch()).isConnected;
       if (!isConnected) {
         showToast.warning('No internet connection');
-        return;
+        return { syncedCount: 0, pendingCount: 0 };
       }
 
-      const queue = await this.getSyncQueue();
-      if (queue.length === 0) return;
+      const records = await offlineStorage.getOfflineFarmerRecords();
+      if (records.length === 0) {
+        return { syncedCount: 0, pendingCount: 0 };
+      }
 
       let syncedCount = 0;
-      for (const item of queue) {
+      for (const record of records) {
         try {
-          await FarmerService.syncLocalToCloud(item.data);
+          await FarmerService.syncLocalToCloud(record.data);
+          await offlineStorage.removeOfflineFarmer(record.tempId);
           syncedCount++;
         } catch (error) {
-          console.error('Sync error for item:', error);
+          console.error('Sync error for offline farmer', record.tempId, error);
         }
       }
 
-      if (syncedCount === queue.length) {
-        await AsyncStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify([]));
-        showToast.success(`Successfully synced ${syncedCount} items`);
-      } else {
-        showToast.warning(`Synced ${syncedCount}/${queue.length} items`);
+      const pendingCount = records.length - syncedCount;
+      if (syncedCount > 0) {
+        showToast.success(`Successfully synced ${syncedCount} item${syncedCount > 1 ? 's' : ''}`);
       }
+
+      if (pendingCount > 0 && syncedCount > 0) {
+        showToast.warning(`Synced ${syncedCount}/${records.length} items`);
+      }
+
+      return { syncedCount, pendingCount };
     } catch (error) {
       showToast.error('Sync process failed');
       console.error('Sync error:', error);
+      return { syncedCount: 0, pendingCount: 0 };
     }
   },
 
-  startAutoSync(interval = 300000) { // 5 minutes
+  startAutoSync(interval = 300000) {
     setInterval(() => {
       this.processSyncQueue();
     }, interval);
-  }
+  },
 };

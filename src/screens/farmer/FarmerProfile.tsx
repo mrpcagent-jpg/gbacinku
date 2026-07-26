@@ -1,30 +1,31 @@
 import React, { useState, useEffect } from 'react';
-import { View, ScrollView, StyleSheet, Image, Alert, ActivityIndicator } from 'react-native';
+import { View, ScrollView, StyleSheet, Image, Alert, ActivityIndicator, Text } from 'react-native';
 import { Input } from '../../components/Input';
 import { Button } from '../../components/Button';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { doc, updateDoc } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { db, storage } from '../../firebaseConfig';
+import { api } from '../../services/api1.ts';
 import { useAuth } from '../../hooks/useAuth';
 import { validateFarmerData } from '../../utils/validators';
 
+const initialForm = {
+  fullName: '',
+  phoneNumber: '',
+  location: '',
+  primaryCrop: '',
+  coordinates: null,
+  farmPhotos: [] as string[],
+  farmSize: '',
+  secondaryCrops: '',
+  cooperativeName: '',
+};
+
 export const FarmerProfile = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const [loading, setLoading] = useState(false);
-  const [formData, setFormData] = useState({
-    fullName: '',
-    phoneNumber: '',
-    location: '',
-    primaryCrop: '',
-    coordinates: null,
-    farmPhotos: [],
-    farmSize: '',
-    secondaryCrops: '',
-    cooperativeName: '',
-  });
+  const [formData, setFormData] = useState(initialForm);
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     loadLocalData();
@@ -50,15 +51,15 @@ export const FarmerProfile = () => {
   const captureLocation = async () => {
     try {
       const location = await Location.getCurrentPositionAsync({});
-      setFormData(prev => ({
+      setFormData((prev) => ({
         ...prev,
         coordinates: {
           latitude: location.coords.latitude,
           longitude: location.coords.longitude,
-        }
+        },
       }));
     } catch (error) {
-      Alert.alert('Error', 'Failed to capture location');
+      Alert.alert('Error', 'Unable to capture location. Please try again.');
     }
   };
 
@@ -71,56 +72,58 @@ export const FarmerProfile = () => {
       });
 
       if (!result.canceled) {
-        setFormData(prev => ({
+        setFormData((prev) => ({
           ...prev,
-          farmPhotos: [...prev.farmPhotos, result.assets[0].uri]
+          farmPhotos: [...prev.farmPhotos, result.assets[0].uri],
         }));
       }
     } catch (error) {
-      Alert.alert('Error', 'Failed to pick image');
+      Alert.alert('Error', 'Unable to add farm photo. Please try again.');
     }
   };
 
   const handleUpdate = async () => {
+    const { isValid, errors } = validateFarmerData(formData);
+    setErrors(errors);
+
+    if (!isValid) {
+      Alert.alert('Validation Error', 'Please review the highlighted fields.');
+      return;
+    }
+
     try {
       setLoading(true);
-      const { isValid, errors } = validateFarmerData(formData);
-      
-      if (!isValid) {
-        Alert.alert('Validation Error', Object.values(errors).join('\n'));
-        return;
-      }
-
-      // Save locally first
       await AsyncStorage.setItem(`farmer_${user?.id}`, JSON.stringify(formData));
-
-      // If online, sync with Firestore
-      if (navigator.onLine) {
-        const photoUrls = await Promise.all(
-          formData.farmPhotos.map(async (uri) => {
-            if (uri.startsWith('http')) return uri;
-            const response = await fetch(uri);
-            const blob = await response.blob();
-            const photoRef = ref(storage, `farms/${user?.id}/${Date.now()}`);
-            await uploadBytes(photoRef, blob);
-            return getDownloadURL(photoRef);
-          })
-        );
-
-        await updateDoc(doc(db, 'farmers', user?.id), {
-          ...formData,
-          farmPhotos: photoUrls,
-          updatedAt: new Date(),
-        });
-      }
-
-      Alert.alert('Success', 'Profile updated successfully');
+      await api.createFarmer({
+        id: user?.id,
+        email: user?.email,
+        ...formData,
+      });
+      Alert.alert('Success', 'Your profile has been updated successfully.');
     } catch (error) {
-      Alert.alert('Error', 'Failed to update profile');
       console.error(error);
+      Alert.alert('Error', 'Failed to save profile. Please try again later.');
     } finally {
       setLoading(false);
     }
+  };
+
+  const confirmLogout = () => {
+    Alert.alert('Logout', 'Do you want to sign out of your account?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Logout',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await logout();
+          } catch (err) {
+            console.error('Logout failed', err);
+            Alert.alert('Error', 'Unable to logout right now. Please try again.');
+          }
+        },
+      },
+    ]);
   };
 
   if (loading) {
@@ -128,69 +131,88 @@ export const FarmerProfile = () => {
   }
 
   return (
-    <ScrollView style={styles.container}>
-      <Input
-        label="Full Name"
-        value={formData.fullName}
-        onChangeText={(text) => setFormData({ ...formData, fullName: text })}
-      />
-      <Input
-        label="Phone Number"
-        value={formData.phoneNumber}
-        onChangeText={(text) => setFormData({ ...formData, phoneNumber: text })}
-      />
-      <Input
-        label="Location"
-        value={formData.location}
-        onChangeText={(text) => setFormData({ ...formData, location: text })}
-      />
-      <Input
-        label="Primary Crop"
-        value={formData.primaryCrop}
-        onChangeText={(text) => setFormData({ ...formData, primaryCrop: text })}
-      />
-      <Input
-        label="Farm Size (hectares)"
-        value={formData.farmSize}
-        onChangeText={(text) => setFormData({ ...prev, farmSize: text })}
-        keyboardType="numeric"
-      />
-      <Input
-        label="Secondary Crops"
-        value={formData.secondaryCrops}
-        onChangeText={(text) => setFormData({ ...prev, secondaryCrops: text })}
-      />
-      <Input
-        label="Cooperative Name"
-        value={formData.cooperativeName}
-        onChangeText={(text) => setFormData({ ...prev, cooperativeName: text })}
-      />
+    <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
+      <View style={styles.headerSection}>
+        <Text style={styles.title}>Farm Profile</Text>
+        <Text style={styles.subtitle}>Keep your farm details up to date for better recommendations.</Text>
+      </View>
 
-      <Button 
-        title="Capture Location" 
-        onPress={captureLocation}
-        variant="secondary"
-      />
-
-      <Button 
-        title="Add Farm Photo" 
-        onPress={pickImage}
-        variant="secondary"
-      />
-
-      {formData.farmPhotos.map((photo, index) => (
-        <Image 
-          key={index}
-          source={{ uri: photo }}
-          style={styles.photoPreview}
+      <View style={styles.profileCard}>
+        <Text style={styles.cardTitle}>Farmer information</Text>
+        <Input
+          label="Full Name"
+          value={formData.fullName}
+          onChangeText={(text) => setFormData({ ...formData, fullName: text })}
+          placeholder="Enter your full name"
+          error={errors.fullName}
         />
-      ))}
+        <Input
+          label="Phone Number"
+          value={formData.phoneNumber}
+          onChangeText={(text) => setFormData({ ...formData, phoneNumber: text })}
+          placeholder="Enter phone number"
+          keyboardType="phone-pad"
+          error={errors.phoneNumber}
+        />
+      </View>
 
-      <Button 
-        title="Update Profile" 
-        onPress={handleUpdate}
-        disabled={loading}
-      />
+      <View style={styles.profileCard}>
+        <Text style={styles.cardTitle}>Farm details</Text>
+        <Input
+          label="Location"
+          value={formData.location}
+          onChangeText={(text) => setFormData({ ...formData, location: text })}
+          placeholder="Farm location"
+          error={errors.location}
+        />
+        <Input
+          label="Primary Crop"
+          value={formData.primaryCrop}
+          onChangeText={(text) => setFormData({ ...formData, primaryCrop: text })}
+          placeholder="Primary crop grown"
+          error={errors.primaryCrop}
+        />
+        <Input
+          label="Farm Size (hectares)"
+          value={formData.farmSize}
+          onChangeText={(text) => setFormData({ ...formData, farmSize: text })}
+          placeholder="e.g. 3.2"
+          keyboardType="numeric"
+          error={errors.farmSize}
+        />
+        <Input
+          label="Secondary Crops"
+          value={formData.secondaryCrops}
+          onChangeText={(text) => setFormData({ ...formData, secondaryCrops: text })}
+          placeholder="Optional"
+          multiline
+          numberOfLines={3}
+        />
+        <Input
+          label="Cooperative Name"
+          value={formData.cooperativeName}
+          onChangeText={(text) => setFormData({ ...formData, cooperativeName: text })}
+          placeholder="Cooperative or group name"
+        />
+      </View>
+
+      <View style={styles.photoSection}>
+        <Text style={styles.cardTitle}>Farm photos</Text>
+        <View style={styles.photoActions}>
+          <Button title="Add Farm Photo" onPress={pickImage} variant="secondary" />
+          <Button title="Capture Location" onPress={captureLocation} variant="ghost" />
+        </View>
+        {formData.farmPhotos.length > 0 && (
+          <View style={styles.photoPreviewList}>
+            {formData.farmPhotos.map((photo, index) => (
+              <Image key={index} source={{ uri: photo }} style={styles.photoPreview} />
+            ))}
+          </View>
+        )}
+      </View>
+
+      <Button title="Save Profile" onPress={handleUpdate} disabled={loading} />
+      <Button title="Logout" onPress={confirmLogout} variant="ghost" />
     </ScrollView>
   );
 };
@@ -198,17 +220,74 @@ export const FarmerProfile = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: '#F3F7F2',
+  },
+  contentContainer: {
     padding: 16,
+    paddingBottom: 32,
+  },
+  headerSection: {
+    marginBottom: 20,
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#1B5E20',
+    marginBottom: 8,
+  },
+  subtitle: {
+    fontSize: 14,
+    color: '#556B55',
+    lineHeight: 20,
+  },
+  profileCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 18,
+    marginBottom: 18,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#2E7D32',
+    marginBottom: 14,
+  },
+  photoSection: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 18,
+    marginBottom: 20,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  photoActions: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 16,
+  },
+  photoPreviewList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  photoPreview: {
+    width: '100%',
+    height: 180,
+    borderRadius: 16,
+    marginBottom: 12,
   },
   loader: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  photoPreview: {
-    width: '100%',
-    height: 200,
-    marginVertical: 10,
-    borderRadius: 8,
   },
 });

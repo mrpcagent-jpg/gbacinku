@@ -6,7 +6,8 @@
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "local": "expo start --clear"
   },
   "dependencies": {
     "@expo/vector-icons": "^13.0.0",
@@ -25,7 +26,6 @@
     "expo-router": "^2.0.0",
     "expo-sqlite": "~11.3.3",
     "expo-updates": "~0.18.19",
-    "firebase": "^10.7.1",
     "react": "18.2.0",
     "react-native": "0.72.10",
     "react-native-maps": "^1.7.1",
@@ -35,7 +35,8 @@
     "react-native-svg": "13.9.0",
     "react-native-toast-message": "^2.3.3",
     "expo-splash-screen": "~0.20.5",
-    "expo-status-bar": "~1.6.0"
+    "expo-status-bar": "~1.6.0",
+    "expo-linear-gradient": "~12.3.0"
   },
   "devDependencies": {
     "@babel/core": "^7.20.0",

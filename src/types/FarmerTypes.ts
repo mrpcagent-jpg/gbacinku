@@ -18,6 +18,8 @@ export type Field = {
 
 export interface FarmerProfile {
   id?: string;
+  agentId?: string;
+  status?: string;
   biodata: {
     name: string;
     age: number;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { TextInput, View, Text, StyleSheet } from 'react-native';
+import { TextInput, View, Text, StyleSheet, KeyboardTypeOptions } from 'react-native';
 
 interface InputProps {
   label: string;
@@ -7,19 +7,35 @@ interface InputProps {
   onChangeText: (text: string) => void;
   placeholder?: string;
   secureTextEntry?: boolean;
+  keyboardType?: KeyboardTypeOptions;
+  multiline?: boolean;
+  numberOfLines?: number;
   error?: string;
 }
 
-export const Input = ({ label, value, onChangeText, placeholder, secureTextEntry, error }: InputProps) => {
+export const Input = ({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  secureTextEntry,
+  keyboardType,
+  multiline,
+  numberOfLines,
+  error,
+}: InputProps) => {
   return (
     <View style={styles.container}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
-        style={[styles.input, error && styles.inputError]}
+        style={[styles.input, error && styles.inputError, multiline && styles.multiline]}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
         secureTextEntry={secureTextEntry}
+        keyboardType={keyboardType}
+        multiline={multiline}
+        numberOfLines={numberOfLines}
       />
       {error && <Text style={styles.error}>{error}</Text>}
     </View>
@@ -31,14 +47,22 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   label: {
-    fontSize: 16,
+    fontSize: 14,
+    color: '#333333',
     marginBottom: 8,
+    fontWeight: '600',
   },
   input: {
     borderWidth: 1,
     borderColor: '#DDDDDD',
-    borderRadius: 8,
-    padding: 12,
+    borderRadius: 12,
+    padding: 14,
+    backgroundColor: '#FFFFFF',
+    color: '#333333',
+  },
+  multiline: {
+    minHeight: 100,
+    textAlignVertical: 'top',
   },
   inputError: {
     borderColor: '#FF3B30',
@@ -46,6 +70,7 @@ const styles = StyleSheet.create({
   error: {
     color: '#FF3B30',
     fontSize: 12,
-    marginTop: 4,
+    marginTop: 6,
   },
 });
+

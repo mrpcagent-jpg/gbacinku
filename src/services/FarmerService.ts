@@ -1,11 +1,9 @@
-import { firestore } from '../firebase/firebase';
-import { collection, addDoc, doc, setDoc, getDocs } from 'firebase/firestore';
-import { auth } from '../firebaseConfig';
 import { showToast } from '../utils/toast';
 import { FarmerProfile } from '../types/FarmerTypes';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
-import { ENV } from '../config/env';
+import { api } from './api1';
+import { offlineStorage } from '../utils/offlineStorage';
 
 type Stats = {
   activeFarmers: number;
@@ -15,19 +13,21 @@ type Stats = {
   thisMonthVisits: number;
 };
 
-const OFFLINE_FARMERS_KEY = '@offline_farmers';
-const COLLECTION = 'farmers';
-const BACKEND_URL = ENV?.BACKEND_URL ?? '';
+function getCurrentUserId(): string {
+  try {
+    const storedUser = globalThis?.localStorage?.getItem?.('gbacinku_user');
+    if (!storedUser) return 'local-user';
+    const parsed = JSON.parse(storedUser);
+    return parsed?.id || 'local-user';
+  } catch {
+    return 'local-user';
+  }
+}
 
 async function postToBackendIfConfigured(farmer: any): Promise<boolean> {
-  if (!BACKEND_URL) return false;
   try {
-    const res = await fetch(`${BACKEND_URL.replace(/\/$/, '')}/api/farmers`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(farmer),
-    });
-    return res.ok;
+    await api.createFarmer(farmer);
+    return true;
   } catch (err) {
     console.warn('Backend post failed', err);
     return false;
@@ -35,88 +35,37 @@ async function postToBackendIfConfigured(farmer: any): Promise<boolean> {
 }
 
 async function attemptSync(farmerData: Partial<FarmerProfile>, tempId: string) {
-  const TIMEOUT_MS = 3000;
   try {
     const isConnected = (await NetInfo.fetch()).isConnected;
     if (!isConnected) return;
 
     const sentToBackend = await postToBackendIfConfigured({
       ...farmerData,
-      agentId: auth.currentUser?.uid,
+      agentId: getCurrentUserId(),
     });
 
     if (sentToBackend) {
-      await AsyncStorage.removeItem(`${OFFLINE_FARMERS_KEY}_${tempId}`);
+      await offlineStorage.removeOfflineFarmer(tempId);
       showToast.success('Synced with backend');
-      return;
     }
-
-    const syncPromise = new Promise(async (resolve, reject) => {
-      try {
-        const farmersRef = collection(firestore, COLLECTION);
-        const farmerWithMeta = {
-          ...farmerData,
-          agentId: auth.currentUser?.uid,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          status: 'active',
-          syncStatus: 'synced',
-        };
-        await addDoc(farmersRef, farmerWithMeta);
-        resolve(true);
-      } catch (error) {
-        reject(error);
-      }
-    });
-
-    await Promise.race([
-      syncPromise,
-      new Promise((_, reject) => setTimeout(() => reject('timeout'), TIMEOUT_MS)),
-    ]);
-
-    await AsyncStorage.removeItem(`${OFFLINE_FARMERS_KEY}_${tempId}`);
-    showToast.success('Synced with cloud');
   } catch (error) {
     console.log('Background sync failed, will try later:', error);
   }
 }
 
 async function saveOffline(farmerData: Partial<FarmerProfile>): Promise<string> {
-  const tempId = `temp_${Date.now()}`;
-  const offlineFarmer = {
+  const tempId = await offlineStorage.saveFarmerOffline({
     ...farmerData,
-    id: tempId,
-    agentId: auth.currentUser?.uid,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    agentId: getCurrentUserId(),
     status: 'active',
-    syncStatus: 'pending',
-  };
-
-  await AsyncStorage.setItem(
-    `${OFFLINE_FARMERS_KEY}_${tempId}`,
-    JSON.stringify(offlineFarmer)
-  );
-
+  });
   return tempId;
 }
 
 async function getOfflineFarmersRaw(): Promise<{ key: string; data: FarmerProfile }[]> {
   try {
-    const keys = await AsyncStorage.getAllKeys();
-    const offlineKeys = keys.filter(k => k?.startsWith(`${OFFLINE_FARMERS_KEY}_`));
-    const results: { key: string; data: FarmerProfile }[] = [];
-    for (const key of offlineKeys) {
-      try {
-        const raw = await AsyncStorage.getItem(key);
-        if (!raw) continue;
-        const parsed = JSON.parse(raw) as FarmerProfile;
-        results.push({ key, data: parsed });
-      } catch (err) {
-        console.warn('Failed to parse offline item', key, err);
-      }
-    }
-    return results;
+    const records = await offlineStorage.getOfflineFarmerRecords();
+    return records.map(record => ({ key: record.key, data: record.data as FarmerProfile }));
   } catch (err) {
     console.warn('Failed to read offline keys', err);
     return [];
@@ -126,23 +75,16 @@ async function getOfflineFarmersRaw(): Promise<{ key: string; data: FarmerProfil
 export const FarmerService = {
   async syncLocalToCloud(farmer: FarmerProfile): Promise<void> {
     try {
-      const currentUser = auth.currentUser;
+      const currentUser = globalThis?.localStorage?.getItem?.('gbacinku_user');
       if (!currentUser) {
-        const msg = 'Not authenticated - cannot write to Firestore';
+        const msg = 'Not authenticated - cannot write to backend';
         await AsyncStorage.setItem('@last_sync_error', msg);
         throw new Error(msg);
       }
 
-      if (farmer.agentId !== currentUser.uid) {
-        const msg = 'Permission denied - you do not own this farmer record';
-        await AsyncStorage.setItem('@last_sync_error', msg);
-        throw new Error(msg);
-      }
-
-      const farmersRef = collection(firestore, COLLECTION);
-      await addDoc(farmersRef, {
+      await api.createFarmer({
         ...farmer,
-        agentId: currentUser.uid,
+        agentId: 'local-user',
         syncedAt: new Date().toISOString(),
       });
     } catch (error: any) {
@@ -154,12 +96,9 @@ export const FarmerService = {
 
   async getStats(): Promise<Stats> {
     try {
-      const farmersRef = collection(firestore, 'farmers');
-      const visitsRef = collection(firestore, 'visits');
-
-      const [farmersSnapshot, visitsSnapshot] = await Promise.all([
-        getDocs(farmersRef),
-        getDocs(visitsRef),
+      const [farmers, visits] = await Promise.all([
+        api.getFarmers(),
+        Promise.resolve([]),
       ]);
 
       const startOfMonth = new Date();
@@ -167,14 +106,11 @@ export const FarmerService = {
       startOfMonth.setHours(0, 0, 0, 0);
 
       const stats: Stats = {
-        activeFarmers: farmersSnapshot.docs.filter((d) => d.data().status === 'active').length,
-        totalFarmers: farmersSnapshot.size,
-        pendingVisits: visitsSnapshot.docs.filter((d) => d.data().status === 'pending').length,
-        completedVisits: visitsSnapshot.docs.filter((d) => d.data().status === 'completed').length,
-        thisMonthVisits: visitsSnapshot.docs.filter((d) => {
-          const visitDate = new Date(d.data().date);
-          return visitDate >= startOfMonth;
-        }).length,
+        activeFarmers: Array.isArray(farmers) ? farmers.filter((d: any) => d.status === 'active').length : 0,
+        totalFarmers: Array.isArray(farmers) ? farmers.length : 0,
+        pendingVisits: 0,
+        completedVisits: 0,
+        thisMonthVisits: 0,
       };
 
       return stats;
@@ -187,11 +123,10 @@ export const FarmerService = {
 
   async getAllFarmers(): Promise<FarmerProfile[]> {
     try {
-      const farmersRef = collection(firestore, 'farmers');
-      const snapshot = await getDocs(farmersRef);
-      return snapshot.docs.map(d => ({
+      const farmers = await api.getFarmers();
+      return (Array.isArray(farmers) ? farmers : []).map((d: any) => ({
         id: d.id,
-        ...(d.data() as any),
+        ...(d as any),
       } as FarmerProfile));
     } catch (error) {
       showToast.error('Failed to fetch farmers');
@@ -212,33 +147,24 @@ export const FarmerService = {
   },
 
   async saveFarmerToFirebase(farmerData: any) {
-    if (!firestore) throw new Error('Firestore not initialized');
     if (!farmerData || typeof farmerData !== 'object') throw new Error('Invalid farmer data');
 
-    const currentUser = auth.currentUser;
+    const currentUser = globalThis?.localStorage?.getItem?.('gbacinku_user');
     if (!currentUser) {
-      const msg = 'Not authenticated - cannot save to cloud';
+      const msg = 'Not authenticated - cannot save to backend';
       await AsyncStorage.setItem('@last_sync_error', msg);
       throw new Error(msg);
     }
 
     const payload = {
       ...farmerData,
-      agentId: currentUser.uid,
+      agentId: getCurrentUserId(),
       updatedAt: new Date().toISOString(),
     };
 
     try {
-      const id = farmerData.id ?? farmerData._id ?? null;
-      if (id && !String(id).startsWith('temp_')) {
-        const docRef = doc(firestore, COLLECTION, String(id));
-        await setDoc(docRef, payload, { merge: true });
-        return { id: String(id) };
-      }
-
-      const colRef = collection(firestore, COLLECTION);
-      const newDoc = await addDoc(colRef, { ...payload, createdAt: new Date().toISOString() });
-      return { id: newDoc.id };
+      const result = await api.createFarmer(payload);
+      return { id: result?.id || farmerData.id || null };
     } catch (err: any) {
       const msg = err?.message ?? String(err);
       await AsyncStorage.setItem('@last_sync_error', msg);
